@@ -3,1255 +3,222 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>체형분석 스튜디오 | 트레이너 전용 AI 자세 평가</title>
-
-  <!-- Tailwind CSS -->
-  <script src="https://cdn.tailwindcss.com"></script>
-
-  <!-- Google Fonts: Inter & Noto Sans KR -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+KR:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-
+  <title>AI 체형분석 스튜디오 | 트레이너 전용</title>
   <!-- MediaPipe Pose CDN -->
-  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
-
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/pose.js" crossorigin="anonymous"></script>
   <style>
+    :root {
+      --bg: #0b1120;
+      --card: #131c31;
+      --card-2: #1a2540;
+      --border: #263556;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #10b981;
+      --accent-dark: #059669;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --blue: #3b82f6;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
     body {
-      font-family: 'Inter', 'Noto Sans KR', sans-serif;
-      -webkit-tap-highlight-color: transparent;
-      overscroll-behavior: none;
+      font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 12px 12px 48px;
+      line-height: 1.45;
     }
+    .app { max-width: 680px; margin: 0 auto; }
 
-    /* 캔버스 컨테이너 반응형 및 터치 드래그 방지 */
-    #analysisCanvas {
+    /* Header */
+    .header {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; margin-bottom: 12px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .logo {
+      width: 38px; height: 38px; border-radius: 11px;
+      background: rgba(16,185,129,0.16); color: var(--accent);
+      display: grid; place-items: center; font-weight: 800; font-size: 18px;
+      border: 1px solid rgba(16,185,129,0.35);
+    }
+    .title-wrap h1 { font-size: 17px; font-weight: 800; letter-spacing: -0.3px; }
+    .title-wrap p { font-size: 11px; color: var(--muted); }
+    .badge {
+      display: inline-block; font-size: 10px; font-weight: 700;
+      padding: 2px 7px; border-radius: 999px;
+      background: rgba(16,185,129,0.15); color: var(--accent);
+      border: 1px solid rgba(16,185,129,0.35); margin-left: 4px; vertical-align: middle;
+    }
+    .status-pill {
+      font-size: 11px; font-weight: 700; padding: 5px 10px;
+      border-radius: 999px; background: var(--card); border: 1px solid var(--border);
+      display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+    }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+    .dot.ready { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+
+    /* Tabs */
+    .mode-tabs {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+      background: var(--card); padding: 6px; border-radius: 14px;
+      border: 1px solid var(--border); margin-bottom: 10px;
+    }
+    .mode-btn {
+      border: none; background: transparent; color: var(--muted);
+      font-size: 12px; font-weight: 700; padding: 9px 4px; border-radius: 10px;
+      cursor: pointer; transition: 0.15s; text-align: center;
+    }
+    .mode-btn.active { background: var(--accent); color: #042f2e; }
+
+    /* Sub Toolbar */
+    .toolbar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 8px; background: var(--card); padding: 9px 11px; border-radius: 12px;
+      border: 1px solid var(--border); margin-bottom: 10px; font-size: 12px;
+    }
+    .pill-group { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+    .chip {
+      border: 1px solid var(--border); background: var(--card-2); color: var(--muted);
+      font-size: 11px; font-weight: 700; padding: 5px 9px; border-radius: 8px; cursor: pointer;
+    }
+    .chip.active { background: rgba(16,185,129,0.2); border-color: var(--accent); color: var(--accent); }
+    .chip.blue.active { background: rgba(59,130,246,0.2); border-color: var(--blue); color: #93c5fd; }
+
+    /* Stage / Canvas */
+    .stage {
+      position: relative; width: 100%; aspect-ratio: 3 / 4;
+      background: #070b14; border-radius: 16px; overflow: hidden;
+      border: 1px solid var(--border); margin-bottom: 10px;
       touch-action: none;
-      display: block;
-      width: 100%;
-      height: 100%;
+    }
+    .stage video { display: none; }
+    .stage canvas { width: 100%; height: 100%; display: block; object-fit: contain; }
+    .empty-state {
+      position: absolute; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; text-align: center;
+      padding: 24px; color: var(--muted); gap: 10px; pointer-events: none;
+    }
+    .empty-state .icon-box {
+      width: 58px; height: 58px; border-radius: 16px;
+      background: rgba(16,185,129,0.12); color: var(--accent);
+      display: grid; place-items: center; font-size: 26px;
+      border: 1px solid rgba(16,185,129,0.28);
+    }
+    .empty-state h2 { color: var(--text); font-size: 16px; }
+    .empty-state p { font-size: 12px; max-width: 280px; }
+
+    /* Countdown Overlay */
+    .countdown-overlay {
+      position: absolute; inset: 0; background: rgba(0,0,0,0.42);
+      display: none; align-items: center; justify-content: center;
+      flex-direction: column; z-index: 10; pointer-events: none;
+    }
+    .countdown-overlay.show { display: flex; }
+    .countdown-num {
+      font-size: 92px; font-weight: 900; color: #fff;
+      text-shadow: 0 4px 24px rgba(16,185,129,0.9);
+      line-height: 1;
+    }
+    .countdown-label {
+      margin-top: 8px; font-size: 14px; font-weight: 700; color: #d1fae5;
+      background: rgba(0,0,0,0.55); padding: 4px 12px; border-radius: 999px;
     }
 
-    /* 커스텀 스크롤바 */
-    ::-webkit-scrollbar {
-      width: 6px;
-      height: 6px;
+    /* Live Badge inside stage */
+    .stage-badge {
+      position: absolute; top: 10px; left: 10px; right: 10px;
+      display: flex; justify-content: space-between; align-items: center;
+      pointer-events: none; z-index: 5; gap: 6px;
     }
-    ::-webkit-scrollbar-track {
-      background: #0f172a;
+    .rec-pill {
+      display: none; align-items: center; gap: 6px;
+      background: rgba(239,68,68,0.9); color: #fff;
+      font-size: 11px; font-weight: 800; padding: 5px 10px; border-radius: 999px;
     }
-    ::-webkit-scrollbar-thumb {
-      background: #334155;
-      border-radius: 9999px;
-    }
-    ::-webkit-scrollbar-thumb:hover {
-      background: #475569;
+    .rec-pill.show { display: inline-flex; }
+    .rec-dot { width: 8px; height: 8px; border-radius: 50%; background: #fff; animation: blink 1s infinite; }
+    @keyframes blink { 0%,100%{opacity:1;} 50%{opacity:0.25;} }
+    .hint-pill {
+      background: rgba(11,17,32,0.78); border: 1px solid rgba(255,255,255,0.16);
+      color: #e2e8f0; font-size: 11px; font-weight: 600; padding: 5px 10px; border-radius: 999px;
     }
 
-    /* 부드러운 펄스 애니메이션 */
-    @keyframes softPulse {
-      0%, 100% { opacity: 1; }
-      50% { opacity: 0.45; }
+    /* Controls */
+    .btn-grid {
+      display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 10px;
     }
-    .animate-soft-pulse {
-      animation: softPulse 1.8s ease-in-out infinite;
+    .btn-grid.three { grid-template-columns: repeat(3, 1fr); }
+    .btn {
+      border: 1px solid var(--border); background: var(--card-2); color: var(--text);
+      font-size: 13px; font-weight: 700; padding: 12px 10px; border-radius: 12px;
+      cursor: pointer; transition: 0.15s; text-align: center;
     }
+    .btn:active { transform: scale(0.98); }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #042f2e; }
+    .btn.blue { background: var(--blue); border-color: var(--blue); color: #fff; }
+    .btn.warn { background: var(--warn); border-color: var(--warn); color: #451a03; }
+    .btn.danger { background: rgba(239,68,68,0.18); border-color: var(--danger); color: #fca5a5; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    /* Cards & Metrics */
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 13px; margin-bottom: 10px;
+    }
+    .card-title {
+      font-size: 13px; font-weight: 800; margin-bottom: 10px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .metrics-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .metric {
+      background: var(--card-2); border: 1px solid var(--border);
+      border-radius: 11px; padding: 10px;
+    }
+    .metric .label { font-size: 11px; color: var(--muted); margin-bottom: 3px; }
+    .metric .val { font-size: 18px; font-weight: 800; }
+    .metric .status { font-size: 11px; font-weight: 700; margin-top: 2px; }
+    .ok { color: var(--accent); }
+    .caution { color: var(--warn); }
+    .bad { color: var(--danger); }
+
+    .memo-input, .name-input {
+      width: 100%; background: var(--card-2); border: 1px solid var(--border);
+      color: var(--text); border-radius: 10px; padding: 10px; font-size: 13px;
+      font-family: inherit; margin-bottom: 8px;
+    }
+    .memo-input { min-height: 68px; resize: vertical; }
+    .small-note { font-size: 11px; color: var(--muted); margin-top: 6px; }
+    .hidden { display: none !important; }
+    input[type="file"] { display: none; }
   </style>
 </head>
-<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col">
-
-  <!-- 상단 헤더 -->
-  <header class="bg-slate-900/90 backdrop-blur border-b border-slate-800 sticky top-0 z-30">
-    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-      <div class="flex items-center gap-3">
-        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-400 to-cyan-500 flex items-center justify-center shadow-lg shadow-emerald-500/20">
-          <!-- 인라인 SVG 로고 아이콘 -->
-          <svg class="w-6 h-6 text-slate-950" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
-            <circle cx="12" cy="5" r="2.2" />
-            <path stroke-linecap="round" stroke-linejoin="round" d="M12 7.5v6m0 0l-3.5 6.5m3.5-6.5l3.5 6.5M6.5 10.5l5.5 1 5.5-1" />
-          </svg>
-        </div>
-        <div>
-          <h1 class="text-base sm:text-lg font-extrabold tracking-tight text-white flex items-center gap-2">
-            AI 체형분석 스튜디오
-            <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-              트레이너 전용
-            </span>
-          </h1>
-          <p class="text-xs text-slate-400">기기 내부에서 안전하게 분석 (서버 사진 전송 없음)</p>
+<body>
+  <div class="app">
+    <!-- Header -->
+    <div class="header">
+      <div class="brand">
+        <div class="logo">AI</div>
+        <div class="title-wrap">
+          <h1>체형분석 스튜디오 <span class="badge">트레이너 전용</span></h1>
+          <p>기기 내부에서 안전하게 분석 (외부 서버 전송 없음)</p>
         </div>
       </div>
-
-      <!-- 상태 배지 및 도움말 버튼 -->
-      <div class="flex items-center gap-2">
-        <div id="statusBadge" class="flex items-center gap-2 text-xs font-medium px-3 py-1.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
-          <span id="statusDot" class="w-2 h-2 rounded-full bg-amber-400 animate-soft-pulse"></span>
-          <span id="statusText">AI 모델 준비 중...</span>
-        </div>
-        <button id="guideBtn" type="button" class="text-xs font-semibold px-3 py-1.5 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition flex items-center gap-1.5">
-          <svg class="w-4 h-4 text-cyan-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
-          측정 가이드
-        </button>
-      </div>
+      <div class="status-pill"><span class="dot" id="aiDot"></span><span id="aiText">AI 준비중</span></div>
     </div>
-  </header>
 
-  <!-- 메인 콘텐츠 영역 -->
-  <main class="flex-1 max-w-7xl w-full mx-auto px-4 py-4 sm:py-6 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-
-    <!-- 좌측/중앙: 카메라 & 분석 캔버스 영역 (7~8열) -->
-    <section class="lg:col-span-8 flex flex-col gap-3">
-
-      <!-- 상단 빠른 컨트롤 바 (모드 전환 & 가이드라인) -->
-      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-2.5 flex flex-wrap items-center justify-between gap-2">
-        <!-- 정면 / 측면 분석 모드 선택 -->
-        <div class="inline-flex bg-slate-950 p-1 rounded-xl border border-slate-800">
-          <button id="modeFrontBtn" type="button" class="px-4 py-2 rounded-lg text-sm font-bold transition bg-emerald-500 text-slate-950 shadow">
-            정면 분석
-          </button>
-          <button id="modeSideBtn" type="button" class="px-4 py-2 rounded-lg text-sm font-bold transition text-slate-400 hover:text-white">
-            측면 분석
-          </button>
-        </div>
-
-        <!-- 가이드라인 & 카메라 전환 -->
-        <div class="flex items-center gap-2 flex-wrap">
-          <button id="gridToggleBtn" type="button" class="px-3 py-2 rounded-xl text-xs font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-500/40 hover:bg-cyan-500/25 transition flex items-center gap-1.5">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16M6 4v16M12 4v16M18 4v16" />
-            </svg>
-            기준선 ON
-          </button>
-
-          <button id="switchCamBtn" type="button" class="hidden px-3 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition flex items-center gap-1.5">
-            <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-            </svg>
-            전/후면 전환
-          </button>
-        </div>
-      </div>
-
-      <!-- 캔버스 뷰포트 -->
-      <div id="canvasWrapper" class="relative w-full aspect-[3/4] sm:aspect-[4/3] lg:aspect-[16/11] bg-slate-900 rounded-3xl overflow-hidden border-2 border-slate-800 shadow-2xl">
-        <!-- 실제 비디오 (숨김 처리 후 캔버스에 렌더링) -->
-        <video id="inputVideo" class="hidden" playsinline muted autoplay></video>
-        <!-- 메인 분석 캔버스 -->
-        <canvas id="analysisCanvas"></canvas>
-
-        <!-- 초기 대기 화면 오버레이 -->
-        <div id="emptyOverlay" class="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-slate-900/95">
-          <div class="w-20 h-20 rounded-3xl bg-slate-800 border border-slate-700 flex items-center justify-center mb-4">
-            <svg class="w-10 h-10 text-emerald-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
-            </svg>
-          </div>
-          <h2 class="text-xl font-bold text-white mb-2">측정을 시작해 주세요</h2>
-          <p class="text-sm text-slate-400 max-w-md leading-relaxed mb-5">
-            아래의 <strong class="text-emerald-400">[카메라 시작]</strong> 버튼으로 실시간 분석을 하거나,<br />
-            미리 찍어둔 회원 사진을 <strong class="text-cyan-400">[사진 올리기]</strong>로 불러올 수 있습니다.
-          </p>
-          <p class="text-xs text-slate-500 bg-slate-950/80 border border-slate-800 rounded-xl px-4 py-2.5 max-w-sm">
-            💡 카메라가 안 열릴 때는 브라우저 주소창의 <strong>카메라 권한 허용</strong> 여부를 확인하거나, <strong>사진 올리기</strong>를 이용해 주세요.
-          </p>
-        </div>
-
-        <!-- 고정(Freeze) 및 드래그 안내 배지 -->
-        <div id="freezeBadge" class="hidden absolute top-3 left-3 px-3 py-1.5 rounded-full bg-amber-500 text-slate-950 text-xs font-extrabold shadow-lg flex items-center gap-1.5">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M7 11.5V14m0-2.5v-6a1.5 1.5 0 113 0m-3 6a1.5 1.5 0 00-3 0v2a7.5 7.5 0 0015 0v-5a1.5 1.5 0 00-3 0m-6-3V11m0-5.5v-1a1.5 1.5 0 013 0v1m0 0V11m0-5.5a1.5 1.5 0 013 0v3m0 0V11" />
-          </svg>
-          화면 고정됨 · 관절 점을 손가락/마우스로 끌어 미세 조정하세요!
-        </div>
-      </div>
-
-      <!-- 하단 메인 액션 버튼 바 -->
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-        <!-- 카메라 시작 -->
-        <button id="startCamBtn" type="button" class="col-span-1 py-3.5 px-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-slate-950 font-extrabold text-sm shadow-lg shadow-emerald-500/20 transition flex items-center justify-center gap-2">
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
-          </svg>
-          카메라 시작
-        </button>
-
-        <!-- 사진 올리기 -->
-        <label for="imageUploadInput" class="col-span-1 py-3.5 px-3 rounded-2xl bg-slate-800 hover:bg-slate-700 active:scale-[0.98] text-cyan-300 border border-slate-700 font-bold text-sm cursor-pointer transition flex items-center justify-center gap-2">
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
-          </svg>
-          사진 올리기
-          <input id="imageUploadInput" type="file" accept="image/*" class="hidden" />
-        </label>
-
-        <!-- 찰칵 (촬영 & 고정) -->
-        <button id="freezeBtn" type="button" disabled class="col-span-1 py-3.5 px-3 rounded-2xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98] text-slate-950 font-extrabold text-sm shadow-lg shadow-amber-500/20 transition flex items-center justify-center gap-2">
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
-            <circle cx="12" cy="13" r="3" />
-          </svg>
-          찰칵 (고정)
-        </button>
-
-        <!-- 다시 촬영 -->
-        <button id="retakeBtn" type="button" disabled class="col-span-1 py-3.5 px-3 rounded-2xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98] text-slate-200 border border-slate-700 font-bold text-sm transition flex items-center justify-center gap-2">
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-          </svg>
-          다시 촬영
-        </button>
-      </div>
-    </section>
-
-    <!-- 우측: 실시간 수치 및 결과지 저장 패널 (4열) -->
-    <aside class="lg:col-span-4 flex flex-col gap-4">
-
-      <!-- 실시간 측정 결과 카드 -->
-      <div class="bg-slate-900 border border-slate-800 rounded-3xl p-5 shadow-xl">
-        <div class="flex items-center justify-between mb-4">
-          <h2 class="text-base font-extrabold text-white flex items-center gap-2">
-            <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
-            <span id="metricsTitle">정면 분석 수치</span>
-          </h2>
-          <span class="text-[11px] font-medium text-slate-400">실시간 계산</span>
-        </div>
-
-        <div id="metricsContainer" class="flex flex-col gap-3">
-          <!-- 자바스크립트에서 모드에 맞게 측정 카드 렌더링 -->
-        </div>
-      </div>
-
-      <!-- 회원 정보 & 결과지 이미지 저장 카드 -->
-      <div class="bg-slate-900 border border-slate-800 rounded-3xl p-5 shadow-xl flex flex-col gap-3.5">
-        <h2 class="text-base font-extrabold text-white flex items-center gap-2">
-          <svg class="w-5 h-5 text-cyan-400" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-          </svg>
-          결과지 이미지 저장
-        </h2>
-
-        <div class="grid grid-cols-2 gap-2.5">
-          <div>
-            <label for="memberName" class="block text-xs font-semibold text-slate-400 mb-1">회원 이름</label>
-            <input id="memberName" type="text" placeholder="예: 김민수" class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-sm text-white placeholder-slate-600" />
-          </div>
-          <div>
-            <label for="measureDate" class="block text-xs font-semibold text-slate-400 mb-1">측정 날짜</label>
-            <input id="measureDate" type="date" class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-sm text-white" />
-          </div>
-        </div>
-
-        <div>
-          <label for="trainerComment" class="block text-xs font-semibold text-slate-400 mb-1">트레이너 코멘트 (소견 및 운동 추천)</label>
-          <textarea id="trainerComment" rows="3" placeholder="예: 오른쪽 어깨가 약간 올라가 있으며 거북목 경향 있음. 상부 승모근 이완 및 등 운동 강화 권장." class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-sm text-white placeholder-slate-600 resize-none"></textarea>
-        </div>
-
-        <button id="saveReportBtn" type="button" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 active:scale-[0.98] text-slate-950 font-extrabold text-sm shadow-lg shadow-cyan-500/20 transition flex items-center justify-center gap-2">
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-          </svg>
-          결과지 이미지(PNG) 저장
-        </button>
-        <p class="text-[11px] text-center text-slate-500">
-          저장된 이미지는 카카오톡 등으로 회원님께 바로 전송할 수 있습니다.
-        </p>
-      </div>
-
-    </aside>
-  </main>
-
-  <!-- 측정 가이드 모달 -->
-  <div id="guideModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-slate-900 border border-slate-700 rounded-3xl max-w-md w-full p-6 shadow-2xl">
-      <div class="flex items-center justify-between mb-4">
-        <h3 class="text-lg font-extrabold text-white">정확한 체형 측정을 위한 가이드</h3>
-        <button id="closeGuideBtn" type="button" class="p-1.5 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300">
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
-          </svg>
-        </button>
-      </div>
-      <ul class="space-y-3 text-sm text-slate-300 leading-relaxed">
-        <li class="flex gap-2.5">
-          <span class="text-emerald-400 font-bold">1.</span>
-          <span><strong>복장:</strong> 헐렁한 옷 대신 몸의 윤곽이 잘 보이는 타이트한 운동복을 권장합니다.</span>
-        </li>
-        <li class="flex gap-2.5">
-          <span class="text-emerald-400 font-bold">2.</span>
-          <span><strong>배경 & 조명:</strong> 복잡하지 않은 단색 벽 앞에서 밝게 촬영하면 AI가 관절을 훨씬 정확하게 찾습니다.</span>
-        </li>
-        <li class="flex gap-2.5">
-          <span class="text-emerald-400 font-bold">3.</span>
-          <span><strong>수평 유지:</strong> 카메라 렌즈 높이를 회원의 명치~배꼽 정도 높이에 맞추고 기울어지지 않게 세워주세요.</span>
-        </li>
-        <li class="flex gap-2.5">
-          <span class="text-amber-400 font-bold">4.</span>
-          <span><strong>수동 미세 조정:</strong> [찰칵 (고정)]을 누른 후 손가락이나 마우스로 관절 점을 살짝 끌어다 맞추면 오차를 거의 없앨 수 있습니다.</span>
-        </li>
-      </ul>
-      <button id="confirmGuideBtn" type="button" class="mt-6 w-full py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm">
-        알겠습니다
-      </button>
+    <!-- Mode Tabs -->
+    <div class="mode-tabs">
+      <button class="mode-btn active" data-mode="front">정면 정적</button>
+      <button class="mode-btn" data-mode="side">측면 정적</button>
+      <button class="mode-btn" data-mode="ohs">오버헤드 스쿼트</button>
+      <button class="mode-btn" data-mode="sls">한발서기</button>
     </div>
-  </div>
 
-  <!-- 알림 토스트 메시지 (alert 대체) -->
-  <div id="toastBox" class="hidden fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-2xl bg-slate-800 border border-emerald-500/50 text-white text-sm font-semibold shadow-2xl">
-    <span id="toastText"></span>
-  </div>
-
-  <script>
-    // =========================================================================
-    // 1. 전역 상태 및 DOM 요소 참조
-    // =========================================================================
-    const videoEl = document.getElementById('inputVideo');
-    const canvasEl = document.getElementById('analysisCanvas');
-    const ctx = canvasEl.getContext('2d');
-    const canvasWrapper = document.getElementById('canvasWrapper');
-    const emptyOverlay = document.getElementById('emptyOverlay');
-    const freezeBadge = document.getElementById('freezeBadge');
-
-    const statusDot = document.getElementById('statusDot');
-    const statusText = document.getElementById('statusText');
-
-    const modeFrontBtn = document.getElementById('modeFrontBtn');
-    const modeSideBtn = document.getElementById('modeSideBtn');
-    const gridToggleBtn = document.getElementById('gridToggleBtn');
-    const switchCamBtn = document.getElementById('switchCamBtn');
-
-    const startCamBtn = document.getElementById('startCamBtn');
-    const imageUploadInput = document.getElementById('imageUploadInput');
-    const freezeBtn = document.getElementById('freezeBtn');
-    const retakeBtn = document.getElementById('retakeBtn');
-
-    const metricsTitle = document.getElementById('metricsTitle');
-    const metricsContainer = document.getElementById('metricsContainer');
-
-    const memberNameInput = document.getElementById('memberName');
-    const measureDateInput = document.getElementById('measureDate');
-    const trainerCommentInput = document.getElementById('trainerComment');
-    const saveReportBtn = document.getElementById('saveReportBtn');
-
-    const guideBtn = document.getElementById('guideBtn');
-    const guideModal = document.getElementById('guideModal');
-    const closeGuideBtn = document.getElementById('closeGuideBtn');
-    const confirmGuideBtn = document.getElementById('confirmGuideBtn');
-
-    const toastBox = document.getElementById('toastBox');
-    const toastText = document.getElementById('toastText');
-
-    // 오늘 날짜 자동 입력
-    measureDateInput.value = new Date().toISOString().split('T')[0];
-
-    // 앱 상태
-    let pose = null;
-    let isModelReady = false;
-    let isStreaming = false;
-    let isFrozen = false;
-    let sourceType = 'none'; // 'camera' | 'image' | 'none'
-    let analysisMode = 'front'; // 'front' | 'side'
-    let showGrid = true;
-    let currentFacingMode = 'environment'; // 모바일 기본 후면 카메라
-    let mediaStream = null;
-    let animationFrameId = null;
-    let isProcessingPose = false;
-
-    // 고정된 배경 이미지(오프스크린 캔버스)와 관절 좌표
-    let frozenImageCanvas = document.createElement('canvas');
-    let activeKeypoints = null; // 캔버스 픽셀 기준의 편집 가능한 관절 포인트 객체
-    let draggingKey = null;
-    let lastMetrics = [];
-
-    // MediaPipe Pose 랜드마크 인덱스 매핑
-    const LM = {
-      LEFT_EAR: 7,
-      RIGHT_EAR: 8,
-      LEFT_SHOULDER: 11,
-      RIGHT_SHOULDER: 12,
-      LEFT_HIP: 23,
-      RIGHT_HIP: 24,
-      LEFT_KNEE: 25,
-      RIGHT_KNEE: 26,
-      LEFT_ANKLE: 27,
-      RIGHT_ANKLE: 28
-    };
-
-    // 한글 라벨
-    const KEYPOINT_LABELS = {
-      leftEar: '좌 귀',
-      rightEar: '우 귀',
-      leftShoulder: '좌 어깨',
-      rightShoulder: '우 어깨',
-      leftHip: '좌 골반',
-      rightHip: '우 골반',
-      leftKnee: '좌 무릎',
-      rightKnee: '우 무릎',
-      leftAnkle: '좌 발목',
-      rightAnkle: '우 발목',
-      ear: '귀',
-      shoulder: '어깨',
-      hip: '골반',
-      knee: '무릎',
-      ankle: '발목'
-    };
-
-    // =========================================================================
-    // 2. 유틸리티: 토스트 알림 및 상태 표시
-    // =========================================================================
-    let toastTimer = null;
-    function showToast(message) {
-      toastText.textContent = message;
-      toastBox.classList.remove('hidden');
-      clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => {
-        toastBox.classList.add('hidden');
-      }, 2800);
-    }
-
-    function setStatus(text, color = 'amber', pulse = false) {
-      statusText.textContent = text;
-      statusDot.className = `w-2 h-2 rounded-full bg-${color}-400 ${pulse ? 'animate-soft-pulse' : ''}`;
-    }
-
-    // 캔버스 크기 맞추기
-    function resizeCanvasToWrapper() {
-      const rect = canvasWrapper.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvasEl.width = Math.max(320, Math.floor(rect.width * dpr));
-      canvasEl.height = Math.max(240, Math.floor(rect.height * dpr));
-      if (isFrozen && sourceType !== 'none') {
-        redrawFrozenFrame();
-      }
-    }
-    window.addEventListener('resize', resizeCanvasToWrapper);
-    resizeCanvasToWrapper();
-
-    // =========================================================================
-    // 3. MediaPipe Pose 초기화
-    // =========================================================================
-    function initMediaPipe() {
-      try {
-        if (typeof Pose === 'undefined') {
-          setStatus('AI 라이브러리 로드 실패', 'rose', false);
-          showToast('인터넷 연결을 확인한 뒤 새로고침 해주세요.');
-          return;
-        }
-
-        pose = new Pose({
-          locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
-        });
-
-        pose.setOptions({
-          modelComplexity: 1,
-          smoothLandmarks: true,
-          enableSegmentation: false,
-          minDetectionConfidence: 0.5,
-          minTrackingConfidence: 0.5
-        });
-
-        pose.onResults(onPoseResults);
-        isModelReady = true;
-        setStatus('AI 준비 완료', 'emerald', false);
-      } catch (err) {
-        console.error('MediaPipe init error:', err);
-        setStatus('AI 초기화 오류', 'rose', false);
-      }
-    }
-
-    // 이미지/비디오를 캔버스에 비율 유지(contain)하며 그리는 좌표 계산
-    function getDrawRect(srcW, srcH, dstW, dstH) {
-      const srcRatio = srcW / srcH;
-      const dstRatio = dstW / dstH;
-      let drawW, drawH, offsetX, offsetY;
-
-      if (srcRatio > dstRatio) {
-        drawW = dstW;
-        drawH = dstW / srcRatio;
-        offsetX = 0;
-        offsetY = (dstH - drawH) / 2;
-      } else {
-        drawH = dstH;
-        drawW = dstH * srcRatio;
-        offsetX = (dstW - drawW) / 2;
-        offsetY = 0;
-      }
-      return { x: offsetX, y: offsetY, w: drawW, h: drawH };
-    }
-
-    // 정규화된 MediaPipe 좌표를 현재 모드에 맞는 keypoint 맵으로 변환
-    function extractKeypointsFromLandmarks(landmarks, drawRect) {
-      const toPt = (idx) => ({
-        x: drawRect.x + landmarks[idx].x * drawRect.w,
-        y: drawRect.y + landmarks[idx].y * drawRect.h
-      });
-
-      if (analysisMode === 'front') {
-        return {
-          leftShoulder: toPt(LM.LEFT_SHOULDER),
-          rightShoulder: toPt(LM.RIGHT_SHOULDER),
-          leftHip: toPt(LM.LEFT_HIP),
-          rightHip: toPt(LM.RIGHT_HIP),
-          leftKnee: toPt(LM.LEFT_KNEE),
-          rightKnee: toPt(LM.RIGHT_KNEE),
-          leftAnkle: toPt(LM.LEFT_ANKLE),
-          rightAnkle: toPt(LM.RIGHT_ANKLE)
-        };
-      } else {
-        // 측면 분석: 신뢰도(visibility)가 더 높은 쪽(왼쪽 또는 오른쪽) 자동 선택
-        const leftVis =
-          (landmarks[LM.LEFT_EAR].visibility || 0) +
-          (landmarks[LM.LEFT_SHOULDER].visibility || 0) +
-          (landmarks[LM.LEFT_HIP].visibility || 0);
-        const rightVis =
-          (landmarks[LM.RIGHT_EAR].visibility || 0) +
-          (landmarks[LM.RIGHT_SHOULDER].visibility || 0) +
-          (landmarks[LM.RIGHT_HIP].visibility || 0);
-
-        const useLeft = leftVis >= rightVis;
-        return {
-          ear: toPt(useLeft ? LM.LEFT_EAR : LM.RIGHT_EAR),
-          shoulder: toPt(useLeft ? LM.LEFT_SHOULDER : LM.RIGHT_SHOULDER),
-          hip: toPt(useLeft ? LM.LEFT_HIP : LM.RIGHT_HIP),
-          knee: toPt(useLeft ? LM.LEFT_KNEE : LM.RIGHT_KNEE),
-          ankle: toPt(useLeft ? LM.LEFT_ANKLE : LM.RIGHT_ANKLE)
-        };
-      }
-    }
-
-    // 기본 임시 관절 포인트 (AI가 아직 사람을 못 잡았을 때 수동 조정용으로 사용 가능)
-    function createDefaultKeypoints() {
-      const w = canvasEl.width;
-      const h = canvasEl.height;
-      const cx = w * 0.5;
-
-      if (analysisMode === 'front') {
-        return {
-          leftShoulder: { x: cx + w * 0.12, y: h * 0.25 },
-          rightShoulder: { x: cx - w * 0.12, y: h * 0.25 },
-          leftHip: { x: cx + w * 0.09, y: h * 0.48 },
-          rightHip: { x: cx - w * 0.09, y: h * 0.48 },
-          leftKnee: { x: cx + w * 0.09, y: h * 0.70 },
-          rightKnee: { x: cx - w * 0.09, y: h * 0.70 },
-          leftAnkle: { x: cx + w * 0.09, y: h * 0.88 },
-          rightAnkle: { x: cx - w * 0.09, y: h * 0.88 }
-        };
-      } else {
-        return {
-          ear: { x: cx + w * 0.02, y: h * 0.17 },
-          shoulder: { x: cx, y: h * 0.27 },
-          hip: { x: cx, y: h * 0.49 },
-          knee: { x: cx + w * 0.01, y: h * 0.70 },
-          ankle: { x: cx, y: h * 0.88 }
-        };
-      }
-    }
-
-    // MediaPipe 결과 콜백
-    function onPoseResults(results) {
-      isProcessingPose = false;
-      if (isFrozen) return;
-
-      const src = results.image;
-      const w = canvasEl.width;
-      const h = canvasEl.height;
-
-      // 배경 지우기 및 이미지 그리기
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(0, 0, w, h);
-
-      const drawRect = getDrawRect(src.width || w, src.height || h, w, h);
-      ctx.drawImage(src, drawRect.x, drawRect.y, drawRect.w, drawRect.h);
-
-      // 현재 프레임을 오프스크린에 백업 (찰칵 버튼 시 즉시 고정용)
-      frozenImageCanvas.width = w;
-      frozenImageCanvas.height = h;
-      const fctx = frozenImageCanvas.getContext('2d');
-      fctx.fillStyle = '#0f172a';
-      fctx.fillRect(0, 0, w, h);
-      fctx.drawImage(src, drawRect.x, drawRect.y, drawRect.w, drawRect.h);
-
-      if (showGrid) drawGuidelines(ctx, w, h);
-
-      if (results.poseLandmarks) {
-        activeKeypoints = extractKeypointsFromLandmarks(results.poseLandmarks, drawRect);
-        drawSkeletonAndAngles(ctx, activeKeypoints);
-        updateMetricsUI(activeKeypoints);
-        setStatus(sourceType === 'camera' ? '실시간 분석 중' : '사진 분석 완료', 'emerald', sourceType === 'camera');
-      } else {
-        activeKeypoints = null;
-        setStatus('사람을 화면 안에 맞춰주세요', 'amber', true);
-      }
-
-      // 업로드한 사진은 분석 직후 자동으로 고정 모드로 전환해 바로 드래그 수정 가능하게 함
-      if (sourceType === 'image' && !isFrozen) {
-        if (!activeKeypoints) {
-          activeKeypoints = createDefaultKeypoints();
-          showToast('AI가 관절을 찾지 못해 기본 점을 배치했습니다. 직접 끌어다 맞춰주세요.');
-        }
-        enterFreezeState();
-      }
-    }
-
-    // =========================================================================
-    // 4. 각도 계산 로직
-    // =========================================================================
-    function calcHorizontalTiltDeg(p1, p2) {
-      // 두 점을 연결한 선이 수평선과 이루는 각도 (0도가 완벽한 수평)
-      const dx = p2.x - p1.x;
-      const dy = p2.y - p1.y;
-      let angle = Math.abs(Math.atan2(dy, dx) * (180 / Math.PI));
-      if (angle > 90) angle = 180 - angle;
-      return angle;
-    }
-
-    function calcVerticalTiltDeg(pTop, pBottom) {
-      // 수직선(위->아래) 대비 기울어진 각도 (0도가 완벽한 수직)
-      const dx = Math.abs(pTop.x - pBottom.x);
-      const dy = Math.abs(pBottom.y - pTop.y);
-      if (dy < 1) return 90;
-      return Math.atan2(dx, dy) * (180 / Math.PI);
-    }
-
-    function calcThreePointAngle(pA, pB, pC) {
-      // pB를 꼭짓점으로 하는 세 점의 내각
-      const baX = pA.x - pB.x;
-      const baY = pA.y - pB.y;
-      const bcX = pC.x - pB.x;
-      const bcY = pC.y - pB.y;
-      const magBA = Math.hypot(baX, baY);
-      const magBC = Math.hypot(bcX, bcY);
-      if (magBA < 1 || magBC < 1) return 180;
-      let cos = (baX * bcX + baY * bcY) / (magBA * magBC);
-      cos = Math.max(-1, Math.min(1, cos));
-      return Math.acos(cos) * (180 / Math.PI);
-    }
-
-    function computeMetrics(kp) {
-      if (!kp) return [];
-
-      if (analysisMode === 'front') {
-        const shoulderTilt = calcHorizontalTiltDeg(kp.rightShoulder, kp.leftShoulder);
-        const shoulderHigher = kp.rightShoulder.y < kp.leftShoulder.y ? '우측 높음' : '좌측 높음';
-        const hipTilt = calcHorizontalTiltDeg(kp.rightHip, kp.leftHip);
-        const hipHigher = kp.rightHip.y < kp.leftHip.y ? '우측 높음' : '좌측 높음';
-        const rightLegTilt = calcVerticalTiltDeg(kp.rightKnee, kp.rightAnkle);
-        const leftLegTilt = calcVerticalTiltDeg(kp.leftKnee, kp.leftAnkle);
-        const legAvgTilt = (rightLegTilt + leftLegTilt) / 2;
-
-        return [
-          {
-            label: '어깨 좌우 기울기',
-            value: shoulderTilt.toFixed(1) + '°',
-            sub: shoulderTilt < 2.0 ? '정상 범위 (균형)' : `${shoulderHigher} · 비대칭 주의`,
-            level: shoulderTilt < 2.0 ? 'good' : shoulderTilt < 4.5 ? 'warn' : 'bad'
-          },
-          {
-            label: '골반 좌우 기울기',
-            value: hipTilt.toFixed(1) + '°',
-            sub: hipTilt < 2.0 ? '정상 범위 (균형)' : `${hipHigher} · 골반 경사 주의`,
-            level: hipTilt < 2.0 ? 'good' : hipTilt < 4.5 ? 'warn' : 'bad'
-          },
-          {
-            label: '무릎-발목 정렬 기울기',
-            value: legAvgTilt.toFixed(1) + '°',
-            sub: legAvgTilt < 3.5 ? '하지 정렬 양호' : `좌 ${leftLegTilt.toFixed(1)}° / 우 ${rightLegTilt.toFixed(1)}°`,
-            level: legAvgTilt < 3.5 ? 'good' : legAvgTilt < 7.0 ? 'warn' : 'bad'
-          }
-        ];
-      } else {
-        const fhpAngle = calcVerticalTiltDeg(kp.ear, kp.shoulder);
-        const trunkTilt = calcVerticalTiltDeg(kp.shoulder, kp.hip);
-        const legAngle = calcThreePointAngle(kp.hip, kp.knee, kp.ankle);
-        const legDev = Math.abs(180 - legAngle);
-
-        return [
-          {
-            label: '거북목 각도 (귀-어깨)',
-            value: fhpAngle.toFixed(1) + '°',
-            sub: fhpAngle < 10 ? '정상 정렬' : fhpAngle < 20 ? '경미한 전방머리' : '거북목 주의',
-            level: fhpAngle < 10 ? 'good' : fhpAngle < 20 ? 'warn' : 'bad'
-          },
-          {
-            label: '몸통 기울기 (어깨-골반)',
-            value: trunkTilt.toFixed(1) + '°',
-            sub: trunkTilt < 5 ? '상체 정렬 양호' : '상체 전/후방 기울기 있음',
-            level: trunkTilt < 5 ? 'good' : trunkTilt < 10 ? 'warn' : 'bad'
-          },
-          {
-            label: '골반-무릎-발목 각도',
-            value: legAngle.toFixed(1) + '°',
-            sub: legDev < 7 ? '180° 기준 양호' : '무릎 굴곡/과신전 주의',
-            level: legDev < 7 ? 'good' : legDev < 13 ? 'warn' : 'bad'
-          }
-        ];
-      }
-    }
-
-    function updateMetricsUI(kp) {
-      lastMetrics = computeMetrics(kp);
-      metricsTitle.textContent = analysisMode === 'front' ? '정면 분석 수치' : '측면 분석 수치';
-
-      if (lastMetrics.length === 0) {
-        metricsContainer.innerHTML = `
-          <div class="p-4 rounded-2xl bg-slate-950 border border-slate-800 text-center text-sm text-slate-500">
-            카메라를 켜거나 사진을 올리면<br/>자동으로 각도가 계산됩니다.
-          </div>
-        `;
-        return;
-      }
-
-      const colorMap = {
-        good: { badge: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30', text: 'text-emerald-400', label: '양호' },
-        warn: { badge: 'bg-amber-500/15 text-amber-300 border-amber-500/30', text: 'text-amber-300', label: '주의' },
-        bad:  { badge: 'bg-rose-500/15 text-rose-400 border-rose-500/30', text: 'text-rose-400', label: '개선필요' }
-      };
-
-      metricsContainer.innerHTML = lastMetrics.map(m => {
-        const c = colorMap[m.level];
-        return `
-          <div class="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3">
-            <div>
-              <p class="text-xs font-semibold text-slate-400 mb-0.5">${m.label}</p>
-              <p class="text-[11px] text-slate-500">${m.sub}</p>
-            </div>
-            <div class="text-right">
-              <p class="text-2xl font-extrabold tracking-tight ${c.text}">${m.value}</p>
-              <span class="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full border ${c.badge}">${c.label}</span>
-            </div>
-          </div>
-        `;
-      }).join('');
-    }
-    updateMetricsUI(null);
-
-    // =========================================================================
-    // 5. 캔버스 그리기 (가이드라인, 관절 선, 포인트, 각도 라벨)
-    // =========================================================================
-    function drawGuidelines(targetCtx, w, h) {
-      targetCtx.save();
-      // 얇은 격자
-      targetCtx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
-      targetCtx.lineWidth = 1;
-      const cols = 6;
-      const rows = 8;
-      for (let i = 1; i < cols; i++) {
-        const x = (w / cols) * i;
-        targetCtx.beginPath();
-        targetCtx.moveTo(x, 0);
-        targetCtx.lineTo(x, h);
-        targetCtx.stroke();
-      }
-      for (let j = 1; j < rows; j++) {
-        const y = (h / rows) * j;
-        targetCtx.beginPath();
-        targetCtx.moveTo(0, y);
-        targetCtx.lineTo(w, y);
-        targetCtx.stroke();
-      }
-
-      // 중앙 수직 기준선 (Center Plumb Line)
-      targetCtx.strokeStyle = 'rgba(34, 211, 238, 0.78)';
-      targetCtx.lineWidth = 2;
-      targetCtx.setLineDash([8, 6]);
-      targetCtx.beginPath();
-      targetCtx.moveTo(w / 2, 0);
-      targetCtx.lineTo(w / 2, h);
-      targetCtx.stroke();
-      targetCtx.setLineDash([]);
-      targetCtx.restore();
-    }
-
-    function drawLine(targetCtx, p1, p2, color = '#10b981', width = 4) {
-      targetCtx.beginPath();
-      targetCtx.moveTo(p1.x, p1.y);
-      targetCtx.lineTo(p2.x, p2.y);
-      targetCtx.strokeStyle = color;
-      targetCtx.lineWidth = width;
-      targetCtx.lineCap = 'round';
-      targetCtx.stroke();
-    }
-
-    function drawPillLabel(targetCtx, text, x, y, color = '#10b981') {
-      targetCtx.save();
-      targetCtx.font = 'bold 14px Inter, "Noto Sans KR", sans-serif';
-      const padX = 10;
-      const metrics = targetCtx.measureText(text);
-      const boxW = metrics.width + padX * 2;
-      const boxH = 26;
-
-      targetCtx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-      targetCtx.strokeStyle = color;
-      targetCtx.lineWidth = 1.5;
-
-      const rx = x - boxW / 2;
-      const ry = y - boxH / 2;
-      targetCtx.beginPath();
-      targetCtx.roundRect(rx, ry, boxW, boxH, 999);
-      targetCtx.fill();
-      targetCtx.stroke();
-
-      targetCtx.fillStyle = '#f8fafc';
-      targetCtx.textAlign = 'center';
-      targetCtx.textBaseline = 'middle';
-      targetCtx.fillText(text, x, y + 0.5);
-      targetCtx.restore();
-    }
-
-    function drawSkeletonAndAngles(targetCtx, kp) {
-      if (!kp) return;
-      const metrics = computeMetrics(kp);
-
-      targetCtx.save();
-      if (analysisMode === 'front') {
-        // 연결선
-        drawLine(targetCtx, kp.rightShoulder, kp.leftShoulder, '#22d3ee', 4);
-        drawLine(targetCtx, kp.rightHip, kp.leftHip, '#10b981', 4);
-        drawLine(targetCtx, kp.rightShoulder, kp.rightHip, 'rgba(255,255,255,0.55)', 2.5);
-        drawLine(targetCtx, kp.leftShoulder, kp.leftHip, 'rgba(255,255,255,0.55)', 2.5);
-        drawLine(targetCtx, kp.rightHip, kp.rightKnee, '#38bdf8', 3.5);
-        drawLine(targetCtx, kp.rightKnee, kp.rightAnkle, '#38bdf8', 3.5);
-        drawLine(targetCtx, kp.leftHip, kp.leftKnee, '#38bdf8', 3.5);
-        drawLine(targetCtx, kp.leftKnee, kp.leftAnkle, '#38bdf8', 3.5);
-
-        // 각도 라벨
-        if (metrics[0]) {
-          drawPillLabel(
-            targetCtx,
-            `어깨 ${metrics[0].value}`,
-            (kp.rightShoulder.x + kp.leftShoulder.x) / 2,
-            (kp.rightShoulder.y + kp.leftShoulder.y) / 2 - 22,
-            '#22d3ee'
-          );
-        }
-        if (metrics[1]) {
-          drawPillLabel(
-            targetCtx,
-            `골반 ${metrics[1].value}`,
-            (kp.rightHip.x + kp.leftHip.x) / 2,
-            (kp.rightHip.y + kp.leftHip.y) / 2 - 22,
-            '#10b981'
-          );
-        }
-      } else {
-        // 측면 수직 기준선 (어깨 & 발목 기준)
-        targetCtx.setLineDash([5, 5]);
-        drawLine(targetCtx, { x: kp.shoulder.x, y: kp.ear.y - 30 }, { x: kp.shoulder.x, y: kp.shoulder.y + 30 }, 'rgba(250, 204, 21, 0.7)', 2);
-        targetCtx.setLineDash([]);
-
-        // 연결선
-        drawLine(targetCtx, kp.ear, kp.shoulder, '#facc15', 4.5);
-        drawLine(targetCtx, kp.shoulder, kp.hip, '#22d3ee', 4.5);
-        drawLine(targetCtx, kp.hip, kp.knee, '#10b981', 4.5);
-        drawLine(targetCtx, kp.knee, kp.ankle, '#10b981', 4.5);
-
-        if (metrics[0]) {
-          drawPillLabel(targetCtx, `거북목 ${metrics[0].value}`, kp.ear.x, kp.ear.y - 26, '#facc15');
-        }
-        if (metrics[1]) {
-          drawPillLabel(targetCtx, `몸통 ${metrics[1].value}`, (kp.shoulder.x + kp.hip.x) / 2 + 54, (kp.shoulder.y + kp.hip.y) / 2, '#22d3ee');
-        }
-        if (metrics[2]) {
-          drawPillLabel(targetCtx, `${metrics[2].value}`, kp.knee.x + 54, kp.knee.y, '#10b981');
-        }
-      }
-
-      // 관절 포인트 그리기 (고정 상태일 때 더 크고 명확하게 표시)
-      const radius = isFrozen ? 11 : 7;
-      for (const [key, pt] of Object.entries(kp)) {
-        const isActive = draggingKey === key;
-        targetCtx.beginPath();
-        targetCtx.arc(pt.x, pt.y, isActive ? radius + 4 : radius, 0, Math.PI * 2);
-        targetCtx.fillStyle = isActive ? '#facc15' : '#ffffff';
-        targetCtx.fill();
-        targetCtx.lineWidth = 3;
-        targetCtx.strokeStyle = isFrozen ? '#f59e0b' : '#10b981';
-        targetCtx.stroke();
-      }
-      targetCtx.restore();
-    }
-
-    function redrawFrozenFrame() {
-      const w = canvasEl.width;
-      const h = canvasEl.height;
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(0, 0, w, h);
-      if (frozenImageCanvas.width > 0) {
-        ctx.drawImage(frozenImageCanvas, 0, 0, w, h);
-      }
-      if (showGrid) drawGuidelines(ctx, w, h);
-      if (activeKeypoints) {
-        drawSkeletonAndAngles(ctx, activeKeypoints);
-        updateMetricsUI(activeKeypoints);
-      }
-    }
-
-    // =========================================================================
-    // 6. 카메라 및 사진 업로드 제어
-    // =========================================================================
-    function stopCameraStream() {
-      if (animationFrameId) {
-        cancelAnimationFrame(animationFrameId);
-        animationFrameId = null;
-      }
-      if (mediaStream) {
-        mediaStream.getTracks().forEach(t => t.stop());
-        mediaStream = null;
-      }
-      isStreaming = false;
-    }
-
-    async function startCamera() {
-      if (!isModelReady) {
-        showToast('AI 모델이 아직 준비 중입니다. 잠시만 기다려주세요.');
-        return;
-      }
-      stopCameraStream();
-      isFrozen = false;
-      sourceType = 'camera';
-      freezeBadge.classList.add('hidden');
-      emptyOverlay.classList.add('hidden');
-
-      try {
-        const constraints = {
-          video: {
-            facingMode: { ideal: currentFacingMode },
-            width: { ideal: 1280 },
-            height: { ideal: 720 }
-          },
-          audio: false
-        };
-        mediaStream = await navigator.mediaDevices.getUserMedia(constraints);
-        videoEl.srcObject = mediaStream;
-        await videoEl.play();
-
-        isStreaming = true;
-        switchCamBtn.classList.remove('hidden');
-        freezeBtn.disabled = false;
-        retakeBtn.disabled = true;
-        setStatus('실시간 카메라 연결됨', 'emerald', true);
-
-        const processLoop = async () => {
-          if (!isStreaming || isFrozen) return;
-          if (!isProcessingPose && videoEl.readyState >= 2) {
-            isProcessingPose = true;
-            try {
-              await pose.send({ image: videoEl });
-            } catch (e) {
-              isProcessingPose = false;
-            }
-          }
-          animationFrameId = requestAnimationFrame(processLoop);
-        };
-        processLoop();
-      } catch (err) {
-        console.error('Camera error:', err);
-        setStatus('카메라 접근 불가', 'rose', false);
-        emptyOverlay.classList.remove('hidden');
-        showToast('카메라 권한을 허용하거나 [사진 올리기]를 이용해 주세요.');
-      }
-    }
-
-    // 사진 업로드 분석
-    imageUploadInput.addEventListener('change', (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-
-      stopCameraStream();
-      switchCamBtn.classList.add('hidden');
-      isFrozen = false;
-      sourceType = 'image';
-      emptyOverlay.classList.add('hidden');
-      freezeBadge.classList.add('hidden');
-      setStatus('사진 분석 중...', 'amber', true);
-
-      const reader = new FileReader();
-      reader.onload = (ev) => {
-        const img = new Image();
-        img.onload = async () => {
-          if (isModelReady && pose) {
-            isProcessingPose = true;
-            try {
-              await pose.send({ image: img });
-            } catch (err) {
-              console.error(err);
-              isProcessingPose = false;
-            }
-          } else {
-            // 오프라인 등 모델 로드 실패 시 수동 모드 제공
-            const w = canvasEl.width;
-            const h = canvasEl.height;
-            const rect = getDrawRect(img.width, img.height, w, h);
-            frozenImageCanvas.width = w;
-            frozenImageCanvas.height = h;
-            const fctx = frozenImageCanvas.getContext('2d');
-            fctx.fillStyle = '#0f172a';
-            fctx.fillRect(0, 0, w, h);
-            fctx.drawImage(img, rect.x, rect.y, rect.w, rect.h);
-            activeKeypoints = createDefaultKeypoints();
-            enterFreezeState();
-          }
-        };
-        img.src = ev.target.result;
-      };
-      reader.readAsDataURL(file);
-      e.target.value = '';
-    });
-
-    function enterFreezeState() {
-      isFrozen = true;
-      if (!activeKeypoints) {
-        activeKeypoints = createDefaultKeypoints();
-      }
-      freezeBtn.disabled = true;
-      retakeBtn.disabled = false;
-      freezeBadge.classList.remove('hidden');
-      setStatus('화면 고정 · 수동 보정 가능', 'amber', false);
-      redrawFrozenFrame();
-    }
-
-    // 버튼 이벤트
-    startCamBtn.addEventListener('click', startCamera);
-
-    switchCamBtn.addEventListener('click', () => {
-      currentFacingMode = currentFacingMode === 'environment' ? 'user' : 'environment';
-      startCamera();
-      showToast(currentFacingMode === 'environment' ? '후면 카메라로 전환했습니다.' : '전면 카메라로 전환했습니다.');
-    });
-
-    freezeBtn.addEventListener('click', () => {
-      if (!isStreaming) return;
-      enterFreezeState();
-      showToast('촬영 고정 완료! 관절 점을 끌어 미세 조정해 보세요.');
-    });
-
-    retakeBtn.addEventListener('click', () => {
-      if (sourceType === 'camera') {
-        startCamera();
-      } else {
-        isFrozen = false;
-        sourceType = 'none';
-        activeKeypoints = null;
-        freezeBadge.classList.add('hidden');
-        retakeBtn.disabled = true;
-        freezeBtn.disabled = true;
-        emptyOverlay.classList.remove('hidden');
-        updateMetricsUI(null);
-      }
-    });
-
-    // 정면 / 측면 모드 전환
-    function setAnalysisMode(mode) {
-      analysisMode = mode;
-      if (mode === 'front') {
-        modeFrontBtn.className = 'px-4 py-2 rounded-lg text-sm font-bold transition bg-emerald-500 text-slate-950 shadow';
-        modeSideBtn.className = 'px-4 py-2 rounded-lg text-sm font-bold transition text-slate-400 hover:text-white';
-      } else {
-        modeSideBtn.className = 'px-4 py-2 rounded-lg text-sm font-bold transition bg-emerald-500 text-slate-950 shadow';
-        modeFrontBtn.className = 'px-4 py-2 rounded-lg text-sm font-bold transition text-slate-400 hover:text-white';
-      }
-
-      if (isFrozen) {
-        activeKeypoints = createDefaultKeypoints();
-        redrawFrozenFrame();
-        showToast(`${mode === 'front' ? '정면' : '측면'} 모드로 전환되었습니다. 관절 점을 맞춰주세요.`);
-      } else {
-        updateMetricsUI(activeKeypoints);
-      }
-    }
-
-    modeFrontBtn.addEventListener('click', () => setAnalysisMode('front'));
-    modeSideBtn.addEventListener('click', () => setAnalysisMode('side'));
-
-    // 기준선 격자 토글
-    gridToggleBtn.addEventListener('click', () => {
-      showGrid = !showGrid;
-      if (showGrid) {
-        gridToggleBtn.textContent = '기준선 ON';
-        gridToggleBtn.className = 'px-3 py-2 rounded-xl text-xs font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-500/40 hover:bg-cyan-500/25 transition flex items-center gap-1.5';
-      } else {
-        gridToggleBtn.textContent = '기준선 OFF';
-        gridToggleBtn.className = 'px-3 py-2 rounded-xl text-xs font-semibold bg-slate-800 text-slate-400 border border-slate-700 hover:text-white transition flex items-center gap-1.5';
-      }
-      if (isFrozen) redrawFrozenFrame();
-    });
-
-    // =========================================================================
-    // 7. 마우스 & 터치 드래그로 관절 포인트 미세 조정
-    // =========================================================================
-    function getPointerPos(e) {
-      const rect = canvasEl.getBoundingClientRect();
-      const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-      const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-      return {
-        x: (clientX - rect.left) * (canvasEl.width / rect.width),
-        y: (clientY - rect.top) * (canvasEl.height / rect.height)
-      };
-    }
-
-    function handlePointerDown(e) {
-      if (!isFrozen || !activeKeypoints) return;
-      const pos = getPointerPos(e);
-      let closestKey = null;
-      let minDist = 42; // 터치 편의를 위한 넉넉한 인식 반경
-
-      for (const [key, pt] of Object.entries(activeKeypoints)) {
-        const d = Math.hypot(pos.x - pt.x, pos.y - pt.y);
-        if (d < minDist) {
-          minDist = d;
-          closestKey = key;
-        }
-      }
-
-      if (closestKey) {
-        draggingKey = closestKey;
-        e.preventDefault();
-        redrawFrozenFrame();
-      }
-    }
-
-    function handlePointerMove(e) {
-      if (!draggingKey || !activeKeypoints) return;
-      e.preventDefault();
-      const pos = getPointerPos(e);
-      activeKeypoints[draggingKey] = {
-        x: Math.max(10, Math.min(canvasEl.width - 10, pos.x)),
-        y: Math.max(10, Math.min(canvasEl.height - 10, pos.y))
-      };
-      redrawFrozenFrame();
-    }
-
-    function handlePointerUp() {
-      if (draggingKey) {
-        draggingKey = null;
-        redrawFrozenFrame();
-      }
-    }
-
-    canvasEl.addEventListener('mousedown', handlePointerDown);
-    window.addEventListener('mousemove', handlePointerMove);
-    window.addEventListener('mouseup', handlePointerUp);
-
-    canvasEl.addEventListener('touchstart', handlePointerDown, { passive: false });
-    window.addEventListener('touchmove', handlePointerMove, { passive: false });
-    window.addEventListener('touchend', handlePointerUp);
-
-    // =========================================================================
-    // 8. 결과지 이미지(PNG) 합성 및 다운로드
-    // =========================================================================
-    saveReportBtn.addEventListener('click', () => {
-      if (sourceType === 'none' || !activeKeypoints) {
-        showToast('먼저 카메라로 촬영하거나 사진을 올려 분석해 주세요.');
-        return;
-      }
-
-      // 실시간 중이라면 저장 전에 현재 프레임으로 자동 고정
-      if (!isFrozen) {
-        enterFreezeState();
-      }
-
-      const name = (memberNameInput.value || '미입력 회원').trim();
-      const date = measureDateInput.value || new Date().toISOString().split('T')[0];
-      const comment = (trainerCommentInput.value || '특이사항 없음').trim();
-      const modeLabel = analysisMode === 'front' ? '정면 체형 분석' : '측면 체형 분석';
-      const metrics = computeMetrics(activeKeypoints);
-
-      // 리포트 캔버스 생성
-      const rCanvas = document.createElement('canvas');
-      const rW = 1080;
-      const headerH = 120;
-      const imgH = Math.round((canvasEl.height / canvasEl.width) * (rW - 80));
-      const footerH = 290;
-      const rH = headerH + imgH + footerH;
-
-      rCanvas.width = rW;
-      rCanvas.height = rH;
-      const rctx = rCanvas.getContext('2d');
-
-      // 배경
-      rctx.fillStyle = '#0f172a';
-      rctx.fillRect(0, 0, rW, rH);
-
-      // 상단 헤더 바
-      rctx.fillStyle = '#1e293b';
-      rctx.fillRect(0, 0, rW, headerH);
-      rctx.fillStyle = '#10b981';
-      rctx.fillRect(0, 0, rW, 6);
-
-      rctx.fillStyle = '#f8fafc';
-      rctx.font = 'bold 34px Inter, "Noto Sans KR", sans-serif';
-      rctx.fillText(`AI 체형분석 리포트 · ${modeLabel}`, 44, 56);
-
-      rctx.fillStyle = '#94a3b8';
-      rctx.font = '600 22px Inter, "Noto Sans KR", sans-serif';
-      rctx.fillText(`회원명: ${name}   |   측정일: ${date}`, 44, 96);
-
-      // 분석된 이미지 영역
-      rctx.drawImage(canvasEl, 40, headerH + 20, rW - 80, imgH);
-
-      // 하단 수치 카드 3개
-      const cardsY = headerH + imgH + 46;
-      const cardGap = 20;
-      const cardW = (rW - 80 - cardGap * 2) / 3;
-      const cardH = 104;
-
-      metrics.forEach((m, idx) => {
-        const cx = 40 + idx * (cardW + cardGap);
-        rctx.fillStyle = '#1e293b';
-        rctx.beginPath();
-        rctx.roundRect(cx, cardsY, cardW, cardH, 18);
-        rctx.fill();
-
-        const accent = m.level === 'good' ? '#34d399' : m.level === 'warn' ? '#fbbf24' : '#fb7185';
-        rctx.fillStyle = accent;
-        rctx.beginPath();
-        rctx.roundRect(cx, cardsY, 8, cardH, [18, 0, 0, 18]);
-        rctx.fill();
-
-        rctx.fillStyle = '#94a3b8';
-        rctx.font = '600 19px Inter, "Noto Sans KR", sans-serif';
-        rctx.fillText(m.label, cx + 24, cardsY + 34);
-
-        rctx.fillStyle = accent;
-        rctx.font = 'bold 38px Inter, "Noto Sans KR", sans-serif';
-        rctx.fillText(m.value, cx + 24, cardsY + 78);
-      });
-
-      // 트레이너 코멘트 박스
-      const comY = cardsY + cardH + 20;
-      rctx.fillStyle = '#1e293b';
-      rctx.beginPath();
-      rctx.roundRect(40, comY, rW - 80, 96, 18);
-      rctx.fill();
-
-      rctx.fillStyle = '#38bdf8';
-      rctx.font = 'bold 20px Inter, "Noto Sans KR", sans-serif';
-      rctx.fillText('트레이너 코멘트', 62, comY + 34);
-
-      rctx.fillStyle = '#e2e8f0';
-      rctx.font = '500 20px Inter, "Noto Sans KR", sans-serif';
-      const clippedComment = comment.length > 62 ? comment.slice(0, 62) + '...' : comment;
-      rctx.fillText(clippedComment, 62, comY + 68);
-
-      // 다운로드 실행
-      const link = document.createElement('a');
-      link.download = `체형분석_${name}_${date}_${analysisMode === 'front' ? '정면' : '측면'}.png`;
-      link.href = rCanvas.toDataURL('image/png');
-      link.click();
-
-      showToast('결과지 이미지(PNG)가 저장되었습니다!');
-    });
-
-    // 가이드 모달 열기/닫기
-    guideBtn.addEventListener('click', () => guideModal.classList.remove('hidden'));
-    closeGuideBtn.addEventListener('click', () => guideModal.classList.add('hidden'));
-    confirmGuideBtn.addEventListener('click', () => guideModal.classList.add('hidden'));
-
-    // 페이지 로드 시 AI 초기화
-    window.onload = function () {
-      resizeCanvasToWrapper();
-      initMediaPipe();
-    };
-  </script>
-</body>
-</html>
+    <!-- Toolbar: Timer & Grid & Sound -->
+    <div class="toolbar">
+      <div class="pill-group">
+        <span style="color:var(--muted);font-weight:700;margin-right:2px;">타이머</span>
+        <button class="chip active" data-timer="0">OFF</button>
+        <button
