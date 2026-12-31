@@ -101,7 +101,7 @@
     .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 13px; margin-bottom: 10px; }
-    .card-title { font-size: 13px; font-weight: 800; margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .card-title { font-size: 13px; font-weight: 800; margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
     .score-banner {
       display: flex; align-items: center; justify-content: space-between; gap: 12px;
       background: linear-gradient(135deg, rgba(16,185,129,0.18), rgba(59,130,246,0.14));
@@ -209,21 +209,24 @@
     <div class="card hidden" id="replayCard">
       <div class="card-title">
         <span>동적 평가 과정 녹화</span>
-        <button class="chip blue" id="downloadVideoBtn">영상 저장</button>
+        <div class="pill-group">
+          <button class="chip blue" id="downloadVideoBtn">분석 영상 저장</button>
+          <button class="chip" id="downloadRawBtn" disabled>원본 영상 저장</button>
+        </div>
       </div>
       <video id="replayVideo" class="replay-video" controls playsinline></video>
-      <p class="small-note">※ 기기 내부에서 녹화되며, 브라우저 코덱 지원에 따라 WebM 또는 MP4로 저장됩니다.</p>
+      <p class="small-note" id="rawNote">※ 원본 영상 저장은 브라우저가 카메라 스트림 캡처를 지원할 때 활성화됩니다.</p>
     </div>
 
     <div class="card">
       <div class="card-title">
         <span id="metricsTitle">분석 지표 (정면 정적)</span>
-        <span style="font-size:11px;color:var(--muted);font-weight:600;">캡처 후 점 드래그 보정</span>
+        <span style="font-size:11px;color:var(--muted);font-weight:600;">깐깐 채점 · 캡처 후 점 드래그 보정</span>
       </div>
 
       <div class="score-banner">
         <div>
-          <div class="score-sub">종합 자세 점수 (100점 만점)</div>
+          <div class="score-sub">종합 자세 점수 (가중 + 약점 반영)</div>
           <div class="score-main" id="totalScoreText">- 점</div>
           <div class="score-sub" id="scoreBreakdown">측정 완료 시 항목별 종합 점수가 계산됩니다</div>
         </div>
@@ -269,6 +272,8 @@
     const replayCard = document.getElementById('replayCard');
     const replayVideo = document.getElementById('replayVideo');
     const downloadVideoBtn = document.getElementById('downloadVideoBtn');
+    const downloadRawBtn = document.getElementById('downloadRawBtn');
+    const rawNote = document.getElementById('rawNote');
     const totalScoreText = document.getElementById('totalScoreText');
     const scoreBreakdown = document.getElementById('scoreBreakdown');
     const gradeText = document.getElementById('gradeText');
@@ -281,7 +286,10 @@
     let stream = null, running = false, pose = null, poseBusy = false, uploadMode = false;
     let frozen = false, frozenImage = null, currentLandmarks = null, draggingIdx = -1, countdownTimer = null;
 
+    // Recording states (annotated canvas + raw camera stream)
     let mediaRecorder = null, recordedChunks = [], recordedBlob = null, recordedUrl = null;
+    let rawRecorder = null, rawChunks = [], rawBlob = null, rawUrl = null;
+
     let dynActive = false, dynStartTime = 0;
     let ohsBottomHipY = -1, ohsBottomCanvas = null, ohsBottomLandmarks = null;
     let slsSamples = [], slsWorstDrop = -1, slsWorstCanvas = null, slsWorstLandmarks = null;
@@ -406,45 +414,78 @@
       return candidates.find(t => MediaRecorder.isTypeSupported(t)) || '';
     }
 
-    function startRecording() {
-      if (typeof MediaRecorder === 'undefined' || !canvas.captureStream) return;
-      recordedChunks = [];
-      recordedBlob = null;
+    function createRecorder(recStream, onDone) {
       const mimeType = pickMimeType();
-      const recStream = canvas.captureStream(20);
-      try {
-        mediaRecorder = mimeType ? new MediaRecorder(recStream, { mimeType }) : new MediaRecorder(recStream);
-        mediaRecorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) recordedChunks.push(e.data); };
-        mediaRecorder.onstop = () => {
-          if (!recordedChunks.length) return;
-          const type = mediaRecorder.mimeType || 'video/webm';
-          recordedBlob = new Blob(recordedChunks, { type });
-          if (recordedUrl) URL.revokeObjectURL(recordedUrl);
-          recordedUrl = URL.createObjectURL(recordedBlob);
-          replayVideo.src = recordedUrl;
-          replayCard.classList.remove('hidden');
-        };
-        mediaRecorder.start(250);
-      } catch (e) {
-        mediaRecorder = null;
+      const rec = mimeType ? new MediaRecorder(recStream, { mimeType }) : new MediaRecorder(recStream);
+      const chunks = [];
+      rec.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+      rec.onstop = () => {
+        if (!chunks.length) return;
+        const blob = new Blob(chunks, { type: rec.mimeType || 'video/webm' });
+        onDone(blob);
+      };
+      rec.start(250);
+      return rec;
+    }
+
+    function startRecording() {
+      if (typeof MediaRecorder === 'undefined') return;
+      recordedBlob = null; rawBlob = null;
+      downloadRawBtn.disabled = true;
+
+      if (canvas.captureStream) {
+        try {
+          mediaRecorder = createRecorder(canvas.captureStream(20), (blob) => {
+            recordedBlob = blob;
+            if (recordedUrl) URL.revokeObjectURL(recordedUrl);
+            recordedUrl = URL.createObjectURL(blob);
+            replayVideo.src = recordedUrl;
+            replayCard.classList.remove('hidden');
+          });
+        } catch (e) { mediaRecorder = null; }
+      }
+
+      const rawStream = (video && typeof video.captureStream === 'function')
+        ? video.captureStream()
+        : (stream ? new MediaStream(stream.getVideoTracks()) : null);
+      if (rawStream && rawStream.getVideoTracks().length) {
+        try {
+          rawRecorder = createRecorder(rawStream, (blob) => {
+            rawBlob = blob;
+            if (rawUrl) URL.revokeObjectURL(rawUrl);
+            rawUrl = URL.createObjectURL(blob);
+            downloadRawBtn.disabled = false;
+            rawNote.textContent = '※ 분석 오버레이 영상과 촬영 원본 영상 모두 저장할 수 있습니다.';
+          });
+        } catch (e) {
+          rawRecorder = null;
+          rawNote.textContent = '※ 이 브라우저는 원본 스트림 캡처를 제한해 분석 영상만 저장됩니다.';
+        }
+      } else {
+        rawNote.textContent = '※ 이 브라우저는 원본 스트림 캡처를 제한해 분석 영상만 저장됩니다.';
       }
     }
 
     function stopRecordingIfActive() {
-      if (mediaRecorder && mediaRecorder.state !== 'inactive') {
-        try { mediaRecorder.stop(); } catch (e) {}
-      }
+      [mediaRecorder, rawRecorder].forEach(rec => {
+        if (rec && rec.state !== 'inactive') {
+          try { rec.stop(); } catch (e) {}
+        }
+      });
     }
 
-    downloadVideoBtn.addEventListener('click', () => {
-      if (!recordedBlob || !recordedUrl) return;
-      const ext = recordedBlob.type.includes('mp4') ? 'mp4' : 'webm';
+    function saveVideoBlob(blob, url, suffix) {
+      if (!blob || !url) return;
+      const ext = blob.type.includes('mp4') ? 'mp4' : 'webm';
       const member = document.getElementById('memberName').value.trim() || '회원';
       const a = document.createElement('a');
-      a.href = recordedUrl;
-      a.download = `동적평가_${member}_${mode}.${ext}`;
+      a.href = url;
+      a.download = `동적평가_${member}_${mode}_${suffix}.${ext}`;
       a.click();
-    });
+    }
+
+    downloadVideoBtn.addEventListener('click', () => saveVideoBlob(recordedBlob, recordedUrl, '분석'));
+    downloadRawBtn.addEventListener('click', () => saveVideoBlob(rawBlob, rawUrl, '원본'));
 
     uploadBtn.addEventListener('click', () => fileInput.click());
     fileInput.addEventListener('change', (e) => {
@@ -612,7 +653,15 @@
     function angleVerticalDeg(top, bottom, w, h) {
       return Math.atan2((top.x - bottom.x)*w, (bottom.y - top.y)*h) * 180 / Math.PI;
     }
-    function judge(v, ok, warn) { return v <= ok ? {t:'양호',c:'ok',p:0} : (v <= warn ? {t:'주의',c:'caution',p:8} : {t:'보완 권장',c:'bad',p:18}); }
+
+    // Strict continuous penalty scoring
+    function strictPenalty(val, okMax, warnMax, ratePerDeg, maxPen) {
+      if (val <= okMax) return { t: '양호', c: 'ok', p: 0 };
+      const over = val - okMax;
+      const pen = Math.min(maxPen, over * ratePerDeg);
+      if (val <= warnMax) return { t: '주의', c: 'caution', p: pen };
+      return { t: '보완 권장', c: 'bad', p: Math.max(maxPen * 0.65, pen) };
+    }
 
     function computeStaticMetrics(lm, w, h, smooth = false) {
       if (mode === 'front') {
@@ -622,8 +671,11 @@
         const hip = smooth ? pushSmooth('hip', rawHip) : rawHip;
         const kn = Math.abs(angleHorizontalDeg(lm[LM.L_KN], lm[LM.R_KN], w, h));
         const head = Math.abs(angleHorizontalDeg(lm[LM.L_EAR], lm[LM.R_EAR], w, h));
-        const j1 = judge(sh,2.5,5), j2 = judge(hip,2.5,5), j3 = judge(kn,3,6), j4 = judge(head,3,6);
-        scoreSummary.front = Math.max(0, 100 - (j1.p + j2.p + j3.p + j4.p));
+        const j1 = strictPenalty(sh, 1.5, 3.5, 8.5, 35);
+        const j2 = strictPenalty(hip, 1.5, 3.5, 9.5, 38);
+        const j3 = strictPenalty(kn, 2.0, 4.5, 6.5, 25);
+        const j4 = strictPenalty(head, 2.0, 4.5, 6.0, 22);
+        scoreSummary.front = Math.max(0, Math.round(100 - (j1.p + j2.p + j3.p + j4.p)));
         return [
           { label:'어깨 수평(보정)', value:`${sh.toFixed(1)}°`, statusText:j1.t, statusClass:j1.c },
           { label:'골반 수평(보정)', value:`${hip.toFixed(1)}°`, statusText:j2.t, statusClass:j2.c },
@@ -635,8 +687,10 @@
       const fhp = Math.abs(angleVerticalDeg(lm[useL?LM.L_EAR:LM.R_EAR], lm[useL?LM.L_SH:LM.R_SH], w, h));
       const trunk = Math.abs(angleVerticalDeg(lm[useL?LM.L_SH:LM.R_SH], lm[useL?LM.L_HIP:LM.R_HIP], w, h));
       const leg = Math.abs(angleVerticalDeg(lm[useL?LM.L_HIP:LM.R_HIP], lm[useL?LM.L_AK:LM.R_AK], w, h));
-      const j1 = judge(fhp,12,22), j2 = judge(trunk,6,12), j3 = judge(leg,5,10);
-      scoreSummary.side = Math.max(0, 100 - (j1.p + j2.p + j3.p));
+      const j1 = strictPenalty(fhp, 8, 16, 2.6, 38);
+      const j2 = strictPenalty(trunk, 4, 9, 3.8, 35);
+      const j3 = strictPenalty(leg, 3.5, 8, 4.0, 32);
+      scoreSummary.side = Math.max(0, Math.round(100 - (j1.p + j2.p + j3.p)));
       return [
         { label:'목 전방 기울기', value:`${fhp.toFixed(1)}°`, statusText:j1.t, statusClass:j1.c },
         { label:'상체 기울기', value:`${trunk.toFixed(1)}°`, statusText:j2.t, statusClass:j2.c },
@@ -652,9 +706,18 @@
       const midHip = { x:(lm[LM.L_HIP].x+lm[LM.R_HIP].x)/2, y:(lm[LM.L_HIP].y+lm[LM.R_HIP].y)/2 };
       const trunk = Math.abs(angleVerticalDeg(midSh, midHip, w, h));
       const armUp = ((lm[LM.L_WR].y + lm[LM.R_WR].y)/2) < ((lm[LM.L_EAR].y + lm[LM.R_EAR].y)/2);
-      const vj = ratio >= 0.88 ? {t:'양호',c:'ok',p:0} : (ratio >= 0.78 ? {t:'내측 쏠림 주의',c:'caution',p:10} : {t:'내측 쏠림 큼',c:'bad',p:22});
-      const hj = judge(hipTilt,3,6), tj = judge(trunk,22,35), aj = armUp ? {t:'양호',c:'ok',p:0} : {t:'보완 권장',c:'caution',p:10};
-      scoreSummary.ohs = Math.max(0, 100 - (vj.p + hj.p + tj.p + aj.p));
+
+      let vj;
+      if (ratio >= 0.92) vj = { t:'양호', c:'ok', p:0 };
+      else {
+        const deficitPct = (0.92 - ratio) * 100;
+        const p = Math.min(42, deficitPct * 2.4);
+        vj = ratio >= 0.84 ? { t:'내측 쏠림 주의', c:'caution', p } : { t:'내측 쏠림 큼', c:'bad', p:Math.max(28, p) };
+      }
+      const hj = strictPenalty(hipTilt, 2.0, 4.5, 8.0, 30);
+      const tj = strictPenalty(trunk, 16, 28, 1.8, 26);
+      const aj = armUp ? { t:'양호', c:'ok', p:0 } : { t:'보완 권장', c:'caution', p:20 };
+      scoreSummary.ohs = Math.max(0, Math.round(100 - (vj.p + hj.p + tj.p + aj.p)));
       return [
         { label:'무릎/발목 너비 비', value:`${(ratio*100).toFixed(0)}%`, statusText:vj.t, statusClass:vj.c },
         { label:'골반 수평 기울기', value:`${hipTilt.toFixed(1)}°`, statusText:hj.t, statusClass:hj.c },
@@ -669,27 +732,33 @@
       const avgT = slsSamples.reduce((a,b)=>a+b.absTilt,0)/slsSamples.length;
       const avgS = slsSamples.reduce((a,b)=>a+b.sway,0)/slsSamples.length;
       const maxD = Math.max(...slsSamples.map(s=>s.drop));
-      const tj = judge(maxT,4,7), aj = judge(avgT,2.5,5), sj = judge(avgS,2.5,5);
-      const dj = maxD > 2 ? {t:'주의',c:'caution',p:10} : {t:'양호',c:'ok',p:0};
-      scoreSummary.sls = Math.max(0, 100 - (tj.p + aj.p + sj.p + dj.p));
+      const tj = strictPenalty(maxT, 2.5, 5.5, 8.5, 38);
+      const aj = strictPenalty(avgT, 1.5, 3.5, 10.0, 32);
+      const sj = strictPenalty(avgS, 1.8, 3.8, 9.0, 26);
+      const dj = maxD > 1.2 ? { t:'주의', c:'caution', p:Math.min(25, maxD * 4.5) } : { t:'양호', c:'ok', p:0 };
+      scoreSummary.sls = Math.max(0, Math.round(100 - (tj.p + aj.p + sj.p + dj.p)));
       return [
         { label:`최대 골반 기울기(${slsLeg==='left'?'왼발':'오른발'})`, value:`${maxT.toFixed(1)}°`, statusText:tj.t, statusClass:tj.c },
         { label:'평균 골반 기울기', value:`${avgT.toFixed(1)}°`, statusText:aj.t, statusClass:aj.c },
         { label:'몸통 흔들림', value:`${avgS.toFixed(1)}%`, statusText:sj.t, statusClass:sj.c },
-        { label:'골반 처짐 경향', value:maxD>2?'처짐 감지':'안정적', statusText:dj.t, statusClass:dj.c }
+        { label:'골반 처짐 경향', value:maxD>1.2?'처짐 감지':'안정적', statusText:dj.t, statusClass:dj.c }
       ];
     }
 
     function updateTotalScore() {
-      const entries = Object.entries(scoreSummary).filter(([k,v]) => ['front','side','ohs','sls'].includes(k) && typeof v === 'number');
+      const weights = { front: 0.2, side: 0.2, ohs: 0.3, sls: 0.3 };
+      const entries = Object.entries(weights).filter(([k]) => typeof scoreSummary[k] === 'number');
       if (!entries.length) return;
-      const avg = Math.round(entries.reduce((a,[,v]) => a + v, 0) / entries.length);
-      const grade = avg >= 90 ? 'S' : (avg >= 80 ? 'A' : (avg >= 65 ? 'B' : 'C'));
-      scoreSummary.total = avg;
+      const wSum = entries.reduce((a,[k]) => a + weights[k], 0);
+      const weightedAvg = entries.reduce((a,[k]) => a + scoreSummary[k] * weights[k], 0) / wSum;
+      const minScore = Math.min(...entries.map(([k]) => scoreSummary[k]));
+      const finalScore = Math.round(weightedAvg * 0.75 + minScore * 0.25);
+      const grade = finalScore >= 95 ? 'S' : (finalScore >= 85 ? 'A' : (finalScore >= 75 ? 'B' : 'C'));
+      scoreSummary.total = finalScore;
       scoreSummary.grade = grade;
-      totalScoreText.textContent = `${avg} 점`;
+      totalScoreText.textContent = `${finalScore} 점`;
       gradeText.textContent = `${grade} 등급`;
-      scoreBreakdown.textContent = `반영 항목 ${entries.length}개 (${entries.map(([k,v]) => `${k.toUpperCase()} ${v}`).join(' · ')})`;
+      scoreBreakdown.textContent = `약점 반영 · ${entries.map(([k]) => `${k.toUpperCase()} ${scoreSummary[k]}`).join(' · ')}`;
     }
 
     function renderMetrics(list) {
