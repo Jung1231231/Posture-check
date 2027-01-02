@@ -58,6 +58,7 @@
     }
     .chip.active { background: rgba(16,185,129,0.2); border-color: var(--accent); color: var(--accent); }
     .chip.blue.active { background: rgba(59,130,246,0.2); border-color: var(--blue); color: #93c5fd; }
+    .chip:disabled { opacity: 0.45; cursor: not-allowed; }
 
     .stage {
       position: relative; width: 100%; aspect-ratio: 3 / 4; background: #070b14;
@@ -162,6 +163,13 @@
         <button class="chip active" id="soundBtn">소리 ON</button>
         <button class="chip blue" id="facingBtn">후면</button>
       </div>
+      <div class="pill-group" id="zoomGroup">
+        <span style="color:var(--muted);font-weight:700;">줌</span>
+        <button class="chip" id="zoomOutBtn">-</button>
+        <input type="range" id="zoomRange" min="1" max="2.5" step="0.1" value="1" style="width:84px;accent-color:#10b981;" />
+        <button class="chip" id="zoomInBtn">+</button>
+        <button class="chip" id="zoomResetBtn">1.0x</button>
+      </div>
     </div>
 
     <div class="toolbar hidden" id="slsBar">
@@ -250,6 +258,8 @@
     const video = document.getElementById('video');
     const canvas = document.getElementById('canvas');
     const ctx = canvas.getContext('2d');
+    const zoomCanvas = document.createElement('canvas');
+    const zoomCtx = zoomCanvas.getContext('2d');
     const emptyState = document.getElementById('emptyState');
     const countdownOverlay = document.getElementById('countdownOverlay');
     const countdownNum = document.getElementById('countdownNum');
@@ -268,6 +278,10 @@
     const gridBtn = document.getElementById('gridBtn');
     const soundBtn = document.getElementById('soundBtn');
     const facingBtn = document.getElementById('facingBtn');
+    const zoomRange = document.getElementById('zoomRange');
+    const zoomInBtn = document.getElementById('zoomInBtn');
+    const zoomOutBtn = document.getElementById('zoomOutBtn');
+    const zoomResetBtn = document.getElementById('zoomResetBtn');
     const slsBar = document.getElementById('slsBar');
     const replayCard = document.getElementById('replayCard');
     const replayVideo = document.getElementById('replayVideo');
@@ -282,11 +296,11 @@
     const modeGuide = document.getElementById('modeGuide');
 
     let mode = 'front', timerSec = 0, showGrid = true, soundOn = true, facingMode = 'environment';
+    let zoomLevel = 1.0, hwZoomActive = false;
     let slsLeg = 'left', slsDuration = 5;
     let stream = null, running = false, pose = null, poseBusy = false, uploadMode = false;
     let frozen = false, frozenImage = null, currentLandmarks = null, draggingIdx = -1, countdownTimer = null;
 
-    // Recording states (annotated canvas + raw camera stream)
     let mediaRecorder = null, recordedChunks = [], recordedBlob = null, recordedUrl = null;
     let rawRecorder = null, rawChunks = [], rawBlob = null, rawUrl = null;
 
@@ -348,9 +362,9 @@
           lastReportMetrics = computeStaticMetrics(currentLandmarks, w, h, true);
           renderMetrics(lastReportMetrics);
         } else if (mode === 'ohs' && dynActive) {
-          processOHS(currentLandmarks, results.image, w, h);
+          processOHS(currentLandmarks, zoomCanvas, w, h);
         } else if (mode === 'sls' && dynActive) {
-          processSLS(currentLandmarks, results.image, w, h);
+          processSLS(currentLandmarks, zoomCanvas, w, h);
         }
       }
     }
@@ -367,6 +381,43 @@
     }
     initPose();
 
+    async function applyZoom(val) {
+      zoomLevel = Math.min(2.5, Math.max(1.0, Number(val) || 1.0));
+      zoomRange.value = zoomLevel.toFixed(1);
+      zoomResetBtn.textContent = `${zoomLevel.toFixed(1)}x`;
+      zoomResetBtn.classList.toggle('active', zoomLevel > 1.0);
+      hwZoomActive = false;
+
+      const track = stream && stream.getVideoTracks ? stream.getVideoTracks()[0] : null;
+      if (track && typeof track.getCapabilities === 'function') {
+        const caps = track.getCapabilities();
+        if (caps && caps.zoom) {
+          const hwZoom = Math.min(caps.zoom.max, Math.max(caps.zoom.min, zoomLevel));
+          try {
+            await track.applyConstraints({ advanced: [{ zoom: hwZoom }] });
+            hwZoomActive = true;
+          } catch (e) { hwZoomActive = false; }
+        }
+      }
+      if (frozen) redrawFrozen();
+    }
+
+    function drawZoomedFrame(src, targetCanvas, targetCtx, zoom) {
+      const swSource = src.videoWidth || src.width || canvas.width || 720;
+      const shSource = src.videoHeight || src.height || canvas.height || 960;
+      if (targetCanvas.width !== canvas.width || targetCanvas.height !== canvas.height) {
+        targetCanvas.width = canvas.width;
+        targetCanvas.height = canvas.height;
+      }
+      const effectiveZoom = hwZoomActive ? 1.0 : zoom;
+      const cw = swSource / effectiveZoom;
+      const ch = shSource / effectiveZoom;
+      const cx = (swSource - cw) / 2;
+      const cy = (shSource - ch) / 2;
+      targetCtx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
+      targetCtx.drawImage(src, cx, cy, cw, ch, 0, 0, targetCanvas.width, targetCanvas.height);
+    }
+
     async function startCamera() {
       stopCamera();
       try {
@@ -379,6 +430,7 @@
         emptyState.classList.add('hidden');
         camBtn.textContent = '카메라 끄기'; camBtn.classList.remove('primary'); camBtn.classList.add('danger');
         hintPill.textContent = '실시간 인식 중';
+        await applyZoom(zoomLevel);
         updateActionButtons();
         requestAnimationFrame(loop);
       } catch (e) {
@@ -397,11 +449,13 @@
     async function loop() {
       if (!running) return;
       if (!frozen && video.readyState >= 2) {
+        drawZoomedFrame(video, zoomCanvas, zoomCtx, zoomLevel);
         if (pose && !poseBusy) {
           poseBusy = true;
-          try { await pose.send({ image: video }); } catch (e) { poseBusy = false; }
+          try { await pose.send({ image: zoomCanvas }); } catch (e) { poseBusy = false; }
         } else if (!pose) {
-          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(zoomCanvas, 0, 0, canvas.width, canvas.height);
           if (showGrid) drawGrid(canvas.width, canvas.height);
         }
       }
@@ -514,6 +568,11 @@
       facingBtn.textContent = facingMode === 'environment' ? '후면' : '전면';
       if (running) startCamera();
     });
+    zoomRange.addEventListener('input', (e) => applyZoom(e.target.value));
+    zoomInBtn.addEventListener('click', () => applyZoom(zoomLevel + 0.2));
+    zoomOutBtn.addEventListener('click', () => applyZoom(zoomLevel - 0.2));
+    zoomResetBtn.addEventListener('click', () => applyZoom(1.0));
+
     gridBtn.addEventListener('click', () => { showGrid = !showGrid; gridBtn.textContent = showGrid ? '기준선 ON' : '기준선 OFF'; gridBtn.classList.toggle('active', showGrid); if (frozen) redrawFrozen(); });
     soundBtn.addEventListener('click', () => { soundOn = !soundOn; soundBtn.textContent = soundOn ? '소리 ON' : '소리 OFF'; soundBtn.classList.toggle('active', soundOn); });
 
@@ -582,8 +641,9 @@
     }
 
     function captureStaticFrame() {
+      drawZoomedFrame(video, zoomCanvas, zoomCtx, zoomLevel);
       const off = document.createElement('canvas'); off.width = canvas.width; off.height = canvas.height;
-      off.getContext('2d').drawImage(video, 0, 0, off.width, off.height);
+      off.getContext('2d').drawImage(zoomCanvas, 0, 0, off.width, off.height);
       frozenImage = off; frozen = true; beep(980, 0.15);
       hintPill.textContent = '캡처 완료 (점 드래그 보정 가능)';
       redrawFrozen(); updateActionButtons();
@@ -595,12 +655,12 @@
       recPill.classList.add('show'); recText.textContent = 'OHS 녹화 중'; hintPill.textContent = '최저점 후 [측정 완료]';
       updateActionButtons();
     }
-    function processOHS(lm, img, w, h) {
+    function processOHS(lm, srcCanvas, w, h) {
       const hipY = (lm[LM.L_HIP].y + lm[LM.R_HIP].y) / 2;
       if (hipY > ohsBottomHipY) {
         ohsBottomHipY = hipY;
         const off = document.createElement('canvas'); off.width = w; off.height = h;
-        off.getContext('2d').drawImage(img, 0, 0, w, h);
+        off.getContext('2d').drawImage(srcCanvas, 0, 0, w, h);
         ohsBottomCanvas = off; ohsBottomLandmarks = lm.map(p => ({...p}));
       }
       renderMetrics(computeOHSMetrics(lm, w, h));
@@ -616,7 +676,7 @@
       startRecording();
       recPill.classList.add('show'); updateActionButtons();
     }
-    function processSLS(lm, img, w, h) {
+    function processSLS(lm, srcCanvas, w, h) {
       const elapsed = (Date.now() - dynStartTime) / 1000;
       recText.textContent = `한발서기 녹화 중 (${Math.max(0, slsDuration - elapsed).toFixed(1)}s)`;
       const hipTilt = angleHorizontalDeg(lm[LM.L_HIP], lm[LM.R_HIP], w, h);
@@ -626,7 +686,7 @@
       if (drop > slsWorstDrop) {
         slsWorstDrop = drop;
         const off = document.createElement('canvas'); off.width = w; off.height = h;
-        off.getContext('2d').drawImage(img, 0, 0, w, h);
+        off.getContext('2d').drawImage(srcCanvas, 0, 0, w, h);
         slsWorstCanvas = off; slsWorstLandmarks = lm.map(p => ({...p}));
       }
       if (elapsed >= slsDuration) {
@@ -654,7 +714,6 @@
       return Math.atan2((top.x - bottom.x)*w, (bottom.y - top.y)*h) * 180 / Math.PI;
     }
 
-    // Strict continuous penalty scoring
     function strictPenalty(val, okMax, warnMax, ratePerDeg, maxPen) {
       if (val <= okMax) return { t: '양호', c: 'ok', p: 0 };
       const over = val - okMax;
